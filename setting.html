@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ตั้งค่า • ความชื้นในดิน</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+  <style>
+    :root{--green:#16a34a;--bg:#f6fff8;--border:#e5e7eb;--ink:#0f172a}
+    *{box-sizing:border-box;font-family:Inter,system-ui,Segoe UI,Arial}
+    body{margin:0;background:#f1f5f9}
+    header{position:sticky;top:0;background:#065f46;color:#fff;padding:12px 18px;font-weight:800}
+    .wrap{max-width:1000px;margin:24px auto;padding:0 16px}
+    .card{background:#fff;border:1px solid var(--border);border-radius:16px;box-shadow:0 10px 30px rgba(2,6,23,.06)}
+    .row{display:grid;grid-template-columns:350px 1fr;gap:18px}
+    @media (max-width:960px){ .row{ grid-template-columns:1fr; } }
+    .pane{padding:18px}
+    .title{margin:0 0 8px 0;font-size:20px;color:#064e3b}
+    .muted{color:#64748b;font-size:13px;margin:0 0 12px 0}
+    .hr{height:1px;background:#eef2f7;margin:12px 0}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    .grid > .box{padding:14px;border:1px solid var(--border);border-radius:12px;background:#fafcff}
+    .btn{display:inline-flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;border:1px solid #d1fae5;background:#ecfdf5;color:#065f46;font-weight:700;cursor:pointer}
+    .btn:active{transform:translateY(1px)}
+    .input{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:12px}
+    .gauge{width:220px;height:220px;margin:auto;display:block}
+    .center{text-align:center}
+    .status{font-weight:800}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+<header>⚙️ ตั้งค่า • ความชื้นในดิน</header>
+<div class="wrap">
+  <div class="card pane">
+    <div class="row">
+      <section class="pane" style="border-right:1px solid #eef2f7">
+        <h2 class="title">ความชื้นปัจจุบัน</h2>
+        <p class="muted">อัปเดตอัตโนมัติทุก 5 วินาที</p>
+        <svg class="gauge" viewBox="0 0 120 120">
+          <defs>
+            <linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#22c55e"/><stop offset="100%" stop-color="#16a34a"/>
+            </linearGradient>
+          </defs>
+          <circle cx="60" cy="60" r="52" fill="none" stroke="#eef2f7" stroke-width="12"/>
+          <circle id="g-arc" cx="60" cy="60" r="52" fill="none" stroke="url(#grad)" stroke-width="12"
+                  stroke-linecap="round" stroke-dasharray="0 999" transform="rotate(-90 60 60)"/>
+          <text id="g-text" x="60" y="68" text-anchor="middle" font-size="22" font-weight="800" fill="#0f172a">--%</text>
+        </svg>
+        <p class="center muted">สถานะ: <span class="status" id="status">--</span></p>
+      </section>
+      <section class="pane">
+        <h2 class="title">กราฟย้อนหลัง</h2>
+        <p class="muted">ดูแนวโน้มความชื้นล่าสุด</p>
+        <canvas id="hist" height="160"></canvas>
+        <div class="hr"></div>
+        <h2 class="title">เกณฑ์แจ้งเตือน</h2>
+        <p class="muted">กำหนดค่าเกณฑ์ความชื้นต่ำสุด (%) ที่จะส่งแจ้งเตือน</p>
+        <div class="grid">
+          <div class="box">
+            <label>เกณฑ์ (%):</label>
+            <input id="th" type="number" min="0" max="100" class="input" />
+          </div>
+          <div class="box center">
+            <button class="btn" id="save">💾 บันทึก</button>
+          </div>
+        </div>
+        <p class="muted" id="save-msg"></p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+let chart;
+
+async function fetchLatest(){
+  const r = await fetch('/api/moisture/latest');
+  return await r.json();
+}
+async function fetchHistory(){
+  const r = await fetch('/api/moisture/history');
+  return await r.json();
+}
+async function fetchSettings(){
+  const r = await fetch('/api/settings');
+  return await r.json();
+}
+async function saveSettings(body){
+  const r = await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  return await r.json();
+}
+
+function setGauge(percent){
+  const arc = document.getElementById('g-arc');
+  const text = document.getElementById('g-text');
+  const radius = 52, circ = 2*Math.PI*radius;
+  const dash = Math.max(0, Math.min(100, percent)) / 100 * circ;
+  arc.setAttribute('stroke-dasharray', dash + ' ' + (circ-dash));
+  text.textContent = Math.round(percent) + '%';
+}
+
+function setStatus(val, th){
+  const s = document.getElementById('status');
+  let t = 'พอเหมาะ', color='#065f46';
+  if(val < th) { t = 'แห้ง'; color='#b91c1c'; }
+  if(val > Math.min(100, th+40)) { t='ชื้นมาก'; color='#1d4ed8'; }
+  s.textContent = t; s.style.color = color;
+}
+
+async function init(){
+  const st = await fetchSettings();
+  document.getElementById('th').value = st.moisture_threshold ?? 35;
+
+  const latest = await fetchLatest();
+  setGauge(latest.value); setStatus(latest.value, latest.threshold);
+
+  const hist = await fetchHistory();
+  const ctx = document.getElementById('hist').getContext('2d');
+  chart = new Chart(ctx, {
+    type:'line',
+    data:{ labels: hist.points.map(p=>p.t), datasets:[{ label:'% ความชื้น', data: hist.points.map(p=>p.v), tension:.35 }] },
+    options:{ responsive:true, plugins:{legend:{display:false}}, scales:{ y:{ min:0, max:100 } } }
+  });
+
+  document.getElementById('save').addEventListener('click', async ()=>{
+    const th = Number(document.getElementById('th').value || 35);
+    const r = await saveSettings({ moisture_threshold: th });
+    document.getElementById('save-msg').textContent = r.success ? 'บันทึกแล้ว' : 'บันทึกไม่สำเร็จ';
+  });
+
+  // Auto refresh
+  setInterval(async ()=>{
+    const l = await fetchLatest();
+    setGauge(l.value); setStatus(l.value, l.threshold);
+    if(chart){ chart.data.labels.push(l.timeShort); chart.data.datasets[0].data.push(l.value);
+      if(chart.data.labels.length>30){ chart.data.labels.shift(); chart.data.datasets[0].data.shift(); }
+      chart.update('none');
+    }
+  }, 5000);
+}
+init();
+</script>
+
+<div class="wrap">
+  <div class="card pane">
+    <h2 class="title">ส่งแจ้งเตือนทางอีเมล</h2>
+    <p class="muted">กรอกข้อมูลและกดส่ง ระบบจะส่งอีเมลแจ้งเตือนไปยังผู้รับ</p>
+    <div class="grid">
+      <div class="box">
+        <label>อีเมลผู้รับ (To)</label>
+        <input id="m_to" type="email" class="input" placeholder="name@example.com" />
+      </div>
+      <div class="box">
+        <label>หัวเรื่อง</label>
+        <input id="m_subject" class="input" placeholder="หัวเรื่อง" />
+      </div>
+      <div class="box" style="grid-column:1/-1">
+        <label>ข้อความ (รองรับ HTML)</label>
+        <textarea id="m_html" class="input" rows="5"><h3>การแจ้งเตือนจาก Smart Garden</h3><p>ข้อความท่านสามารถแก้ไขได้</p></textarea>
+      </div>
+      <div class="box center" style="grid-column:1/-1">
+        <button class="btn" id="m_send">📧 ส่งแจ้งเตือน</button>
+        <p class="muted" id="m_result" style="margin-top:8px"></p>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+async function sendMailCustom(){
+  const to = document.getElementById('m_to').value.trim();
+  const subject = document.getElementById('m_subject').value.trim() || 'การแจ้งเตือนจาก Smart Garden';
+  const html = document.getElementById('m_html').value;
+  const r = await fetch('/api/test-email/custom', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({to, subject, html}) });
+  const data = await r.json().catch(()=>({success:false}));
+  const el = document.getElementById('m_result');
+  el.textContent = data.success ? 'ส่งสำเร็จ' : ('ส่งไม่สำเร็จ: ' + (data.error || ''));
+}
+document.getElementById('m_send').addEventListener('click', sendMailCustom);
+</script>
+
+</body>
+</html>
